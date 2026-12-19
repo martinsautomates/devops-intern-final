@@ -1,3 +1,5 @@
+[![CI](https://github.com/martinsautomates/devops-intern-final/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/martinsautomates/devops-intern-final/actions/workflows/ci.yml)
+
 # DevOps Intern Final Assessment
 
 ## Author
@@ -363,3 +365,57 @@ custom port, health endpoint and build identifier.
 
 All recorded container validation tests passed.
 The image is below the required 60 MB limit.
+
+## Task 4 - Continuous Integration
+
+### Objective
+
+Automate source validation, container image building,
+application testing and registry publishing through
+GitHub Actions.
+
+Workflow location: `.github/workflows/ci.yml`
+
+### Pipeline Stages
+
+| Job | Responsibility | Dependency |
+|-----|----------------|------------|
+| lint | ShellCheck and Hadolint validation | None |
+| build | Build image and verify image size | lint |
+| test | Run container and validate application | build |
+| publish | Publish tested image to GHCR | test |
+
+The workflow runs on pushes and pull requests
+targeting the main branch.
+
+The build job exports the Docker image as a workflow
+artifact. The test and publish jobs download and load
+that same artifact, ensuring that the published image
+is the image that passed the automated tests.
+
+The test job verifies container readiness, HTTP 200
+responses, the injected Git commit identifier and
+non-root execution.
+
+Publishing is restricted to successful pushes
+to main.
+
+### Registry
+
+Container image:
+
+    ghcr.io/martinsautomates/devops-intern-final
+
+Published tags:
+
+- Git commit SHA
+- latest
+
+Authentication uses the temporary GITHUB_TOKEN.
+The workflow grants package write permission only
+to the publishing job. No long-lived credentials
+are stored in the repository.
+
+### CI Execution Results
+
+Pending first pull request and main branch execution.
