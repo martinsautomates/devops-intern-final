@@ -71,7 +71,7 @@ jobs:
             -o nginx-image.tar
 
       - name: Upload image artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: nginx-image
           path: nginx-image.tar
@@ -89,7 +89,7 @@ jobs:
           persist-credentials: false
 
       - name: Download built image
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: nginx-image
 
@@ -162,7 +162,7 @@ jobs:
 
     steps:
       - name: Download tested image artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: nginx-image
 
