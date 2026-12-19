@@ -175,3 +175,191 @@ Both scripts explicitly use Bash and enable
 `set -euo pipefail` as required by the assessment.
 The script logic uses portable shell constructs where
 practical, with Linux-specific utilities for host reporting.
+
+## Task 3 - Containerisation
+
+### Objective
+
+Package the reference NGINX web application into
+a lightweight container with a non-root runtime,
+custom configuration, health endpoint and
+build-time source revision identifier.
+
+### Container Configuration
+
+| Parameter | Value |
+|-----------|-------|
+| Base image | nginx:1.30.9-alpine-slim |
+| Application port | 8080 |
+| Runtime UID | 101 |
+| Runtime GID | 101 |
+| Health endpoint | /healthz |
+| Build argument | BUILD_SHA |
+| Health check interval | 10 seconds |
+| Health check timeout | 3 seconds |
+| Health check retries | 3 |
+
+The NGINX configuration uses writable temporary
+directories and a PID file under /tmp to support
+execution as an unprivileged user.
+
+Access logs are written to standard output and
+error logs to standard error to support subsequent
+log aggregation using Promtail and Grafana Loki.
+
+### Dockerfile Validation
+
+    docker run --rm -i hadolint/hadolint:v2.12.0 \
+      hadolint - < app/Dockerfile
+
+    echo "Hadolint exit code: $?"
+
+Observed output:
+
+    Hadolint exit code: 0
+
+### Build the Container Image
+
+    BUILD_SHA=$(git rev-parse HEAD)
+
+    docker build \
+      --build-arg BUILD_SHA="$BUILD_SHA" \
+      -t devops-nginx:"$BUILD_SHA" \
+      ./app
+
+The Dockerfile replaces the __BUILD_SHA__
+placeholder in index.html with the supplied
+Git commit identifier during image build.
+
+The same identifier is recorded in the OCI
+image revision label.
+
+The initial local development build used:
+
+    2c9ed6b65853b8a74784c0be3294ed83b7dda89b
+
+This build included local development changes.
+The CI pipeline will build from committed source
+and inject the corresponding GitHub commit SHA.
+
+### Image Size Verification
+
+    docker images devops-nginx
+
+    docker image inspect devops-nginx:"$BUILD_SHA" \
+      --format 'Image size in bytes: {{.Size}}'
+
+Observed results:
+
+| Measurement | Result |
+|-------------|--------|
+| Image ID | d39501e5114f |
+| Disk usage | 29.3 MB |
+| Content size | 8.25 MB |
+| Image size in bytes | 29284413 |
+| Assessment limit | 60 MB |
+| Result | PASS |
+
+The final local image is approximately 51.2%
+below the assessment's maximum image size.
+
+### Run the Container
+
+    docker run -d \
+      --name devops-nginx \
+      -p 127.0.0.1:8080:8080 \
+      devops-nginx:"$BUILD_SHA"
+
+    docker ps --filter name=devops-nginx
+
+Observed container status:
+
+    Up 22 minutes (healthy)
+
+Observed port mapping:
+
+    127.0.0.1:8080->8080/tcp
+
+### Application Response
+
+    curl -sS -D - -o /dev/null http://localhost:8080/
+
+Observed response (selected headers):
+
+    HTTP/1.1 200 OK
+    Server: nginx
+    Content-Type: text/html
+    Content-Length: 36315
+
+### Health Endpoint Verification
+
+    curl -i http://localhost:8080/healthz
+
+Observed response (selected headers and body):
+
+    HTTP/1.1 200 OK
+    Server: nginx
+    Content-Type: text/plain
+    Content-Length: 3
+
+    OK
+
+### Build Identifier Verification
+
+    curl -fsS http://localhost:8080/ | grep -F "$BUILD_SHA"
+
+Observed output:
+
+    <p>Build SHA: <code>2c9ed6b65853b8a74784c0be3294ed83b7dda89b</code></p>
+
+The build identifier is successfully injected
+into the application page during image creation.
+
+### Non-Root Runtime Verification
+
+    docker exec devops-nginx id
+
+Observed output:
+
+    uid=101(nginx) gid=101(nginx) groups=101(nginx)
+
+The container runs as the unprivileged nginx
+user rather than the root user.
+
+### NGINX Configuration Validation
+
+    docker exec devops-nginx nginx -t
+
+Observed output:
+
+    nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+    nginx: configuration file /etc/nginx/nginx.conf test is successful
+
+### Health Check Script Integration
+
+    ./scripts/healthcheck.sh http://localhost:8080/healthz
+
+    echo "Exit code: $?"
+
+Observed output:
+
+    Checking application: http://localhost:8080/healthz
+    SUCCESS: Application is healthy (HTTP 200).
+    Exit code: 0
+
+### Docker Container Health
+
+    docker inspect --format '{{.State.Health.Status}}' devops-nginx
+
+Observed output:
+
+    healthy
+
+### Result
+
+The NGINX application was successfully containerised
+using a pinned base image, non-root runtime,
+custom port, health endpoint and build identifier.
+
+All recorded container validation tests passed.
+The image is below the required 60 MB limit.
