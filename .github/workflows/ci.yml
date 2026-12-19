@@ -1,0 +1,197 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck=0.9.0-1
+
+      - name: Validate shell scripts
+        run: shellcheck scripts/*.sh
+
+      - name: Validate Dockerfile
+        run: |
+          docker run --rm -i hadolint/hadolint:v2.12.0 \
+            hadolint - < app/Dockerfile
+
+  build:
+    needs: lint
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            --build-arg BUILD_SHA=${{ github.sha }} \
+            --label org.opencontainers.image.source="https://github.com/${GITHUB_REPOSITORY}" \
+            -t devops-nginx:${{ github.sha }} \
+            ./app
+
+      - name: Verify image size
+        run: |
+          docker images devops-nginx
+
+          SIZE=$(docker image inspect \
+            devops-nginx:${{ github.sha }} \
+            --format '{{.Size}}')
+
+          echo "Image size: $SIZE bytes"
+
+          if [ "$SIZE" -ge 60000000 ]; then
+            echo "ERROR: Image exceeds assessment size limit."
+            exit 1
+          fi
+
+      - name: Export built image
+        run: |
+          docker save devops-nginx:${{ github.sha }} \
+            -o nginx-image.tar
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: nginx-image
+          path: nginx-image.tar
+          retention-days: 7
+          if-no-files-found: error
+
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Download built image
+        uses: actions/download-artifact@v7
+        with:
+          name: nginx-image
+
+      - name: Load Docker image
+        run: docker load -i nginx-image.tar
+
+      - name: Start application container
+        run: |
+          docker run -d \
+            --name devops-nginx \
+            -p 127.0.0.1:8080:8080 \
+            devops-nginx:${{ github.sha }}
+
+      - name: Wait for container readiness
+        run: |
+          for attempt in $(seq 1 30); do
+            STATUS=$(docker inspect \
+              --format '{{.State.Health.Status}}' \
+              devops-nginx)
+
+            if [ "$STATUS" = "healthy" ]; then
+              echo "Container is healthy."
+              exit 0
+            fi
+
+            echo "Waiting for readiness: attempt $attempt"
+            sleep 2
+          done
+
+          echo "ERROR: Container did not become healthy."
+          docker logs devops-nginx
+          exit 1
+
+      - name: Run application health checks
+        run: |
+          ./scripts/healthcheck.sh
+          ./scripts/healthcheck.sh http://localhost:8080/healthz
+
+      - name: Verify build identifier
+        run: |
+          curl -fsS http://localhost:8080/ \
+            | grep -F "${{ github.sha }}"
+
+      - name: Verify non-root runtime
+        run: |
+          RUNTIME_UID=$(docker exec devops-nginx id -u)
+
+          echo "Runtime UID: $RUNTIME_UID"
+
+          if [ "$RUNTIME_UID" -eq 0 ]; then
+            echo "ERROR: Container is running as root."
+            exit 1
+          fi
+
+      - name: Display container logs
+        if: always()
+        run: docker logs devops-nginx || true
+
+      - name: Clean up test container
+        if: always()
+        run: docker rm -f devops-nginx || true
+
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+
+    permissions:
+      packages: write
+
+    steps:
+      - name: Download tested image artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: nginx-image
+
+      - name: Load tested image
+        run: docker load -i nginx-image.tar
+
+      - name: Authenticate to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io \
+            -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Tag and publish image
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+
+          docker tag devops-nginx:${{ github.sha }} \
+            "$IMAGE:${{ github.sha }}"
+
+          docker tag devops-nginx:${{ github.sha }} \
+            "$IMAGE:latest"
+
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
+
+          echo "Published $IMAGE:${{ github.sha }}"
+          echo "Published $IMAGE:latest"
+
+      - name: Logout from GHCR
+        if: always()
+        run: docker logout ghcr.io
