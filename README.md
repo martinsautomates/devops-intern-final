@@ -418,4 +418,93 @@ are stored in the repository.
 
 ### CI Execution Results
 
-Pending first pull request and main branch execution.
+### Pull Request CI Results
+
+Pull request: #1
+
+The initial workflow passed but reported Node.js 20
+deprecation warnings from the artifact actions.
+
+The artifact actions were updated to:
+
+- actions/upload-artifact@v6
+- actions/download-artifact@v7
+
+The updated pull request workflow completed
+successfully in 57 seconds.
+
+| Job | Status | Duration |
+|-----|--------|----------|
+| lint | Success | 14s |
+| build | Success | 16s |
+| test | Success | 18s |
+| publish | Skipped | 0s |
+
+Publishing was correctly skipped because the
+workflow was triggered by a pull request.
+
+### Main Branch CI Results
+
+The pull request was self-reviewed and merged
+into main using a merge commit, preserving the
+incremental development history.
+
+The main branch workflow completed successfully
+in 1 minute and 5 seconds.
+
+| Job | Status | Duration |
+|-----|--------|----------|
+| lint | Success | 14s |
+| build | Success | 11s |
+| test | Success | 12s |
+| publish | Success | 17s |
+
+The workflow generated a 7.81 MB image artifact.
+
+Main branch workflow:
+https://github.com/martinsautomates/devops-intern-final/actions/runs/50525046885
+
+### Published Container Image
+
+Registry:
+
+    ghcr.io/martinsautomates/devops-intern-final
+
+Verified commit SHA tag:
+
+    9abe375fb3d28cc9f50911f139bfa893634b86d7
+
+Observed registry digest:
+
+    sha256:eb0402d2cc61964654f3d2ccf05eab6ed3ac7e6137c9312c3e302106563baf7b
+
+### Registry Accessibility Verification
+
+    docker logout ghcr.io
+
+    docker pull ghcr.io/martinsautomates/devops-intern-final:9abe375fb3d28cc9f50911f139bfa893634b86d7
+
+The image was successfully downloaded without
+GHCR authentication.
+
+### Published Image Inspection
+
+    BUILD_SHA=9abe375fb3d28cc9f50911f139bfa893634b86d7
+
+    docker image inspect       ghcr.io/martinsautomates/devops-intern-final:"$BUILD_SHA"       --format '{{index .Config.Labels "org.opencontainers.image.revision"}} | {{.Size}} | {{.Config.User}}'
+
+Observed image properties:
+
+| Property | Value |
+|----------|-------|
+| Build SHA | 9abe375fb3d28cc9f50911f139bfa893634b86d7 |
+| Image size | 29284635 bytes |
+| Runtime user | 101:101 |
+| Registry pull | Successful |
+
+The published image is below the 60 MB limit
+and retains the non-root runtime configuration.
+
+This commit-specific image will be consumed
+by the Nomad deployment in Task 5.
+
